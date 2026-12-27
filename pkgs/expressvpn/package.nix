@@ -26,6 +26,10 @@
   xdg-utils,
   xrdb,
   zlib,
+
+  # Let the GUI use its own Wayland backend when a compositor is there, instead
+  # of always going through XWayland. See docs/architecture.md.
+  waylandSupport ? false,
 }:
 
 let
@@ -79,6 +83,45 @@ let
     "/usr/share/applications/expressvpn.desktop" =
       "${placeholder "out"}/share/applications/expressvpn.desktop";
   };
+
+  # The GUI forces itself onto X11: main() opens with two unconditional calls,
+  # qputenv("XDG_SESSION_TYPE", "X11") and qputenv("QT_QPA_PLATFORM", "xcb"),
+  # before Qt starts. The vendor's "env XDG_SESSION_TYPE=X11" in the desktop
+  # entry only repeats what the binary already does, and exporting
+  # QT_QPA_PLATFORM from the wrapper is overwritten. Qt's -platform argument
+  # outranks the variable, and the app logs options it does not know and
+  # carries on, so the argument list is the only way to choose a backend.
+  #
+  # "wayland-egl", not "wayland": the payload has no
+  # plugins/wayland-graphics-integration-client, so the generic plugin can only
+  # draw through shared memory, and the UI is Qt Quick on OpenGL. ";xcb" falls
+  # back to XWayland if the compositor will not talk.
+  #
+  # EXPRESSVPN_QT_PLATFORM picks the backend for one launch; set it empty to
+  # leave the app on the xcb it chooses for itself.
+  selectPlatform = ''
+    if [ -n "''${EXPRESSVPN_QT_PLATFORM-}" ]; then
+      set -- -platform "$EXPRESSVPN_QT_PLATFORM" "$@"
+    elif [ -n "''${WAYLAND_DISPLAY-}" ]; then
+      set -- -platform "wayland-egl;xcb" "$@"
+    fi
+  '';
+
+  waylandArgs = lib.optionalString waylandSupport "--run ${lib.escapeShellArg selectPlatform}";
+
+  # The backend is the vendor's own Qt plugins, so fail the build rather than
+  # quietly falling back to XWayland if a release stops shipping them.
+  checkWaylandPlugins = lib.optionalString waylandSupport ''
+    for f in plugins/platforms/libqwayland-egl.so \
+             plugins/wayland-shell-integration/libxdg-shell.so \
+             lib/libQt6WaylandClient.so.6 \
+             lib/libQt6WaylandEglClientHwIntegration.so.6; do
+      if [ ! -e "$app/$f" ]; then
+        echo "$f is missing; this release has no Wayland backend" >&2
+        exit 1
+      fi
+    done
+  '';
 in
 stdenv.mkDerivation {
   pname = "expressvpn";
@@ -161,6 +204,21 @@ stdenv.mkDerivation {
     mkdir -p "$app"
     cp -r "$payload/expressvpnfiles/." "$app/"
 
+    ${checkWaylandPlugins}
+
+    # qt.conf sends Qt to ${prefix} for its plugins and QML modules, so the GUI
+    # only starts when that directory already points at this very build. Run it
+    # straight from the store, or while ${prefix} still links an older package,
+    # and Qt finds no platform plugin at all: "This application failed to start
+    # because no Qt platform plugin could be initialized". Relative paths in
+    # qt.conf are taken from Prefix, and a relative Prefix from the directory
+    # holding qt.conf, so point all three at this package's own files.
+    substituteInPlace "$app/bin/qt.conf" \
+      --replace-fail "[Paths]" $'[Paths]\nPrefix=..' \
+      --replace-fail "Plugins=${prefix}/plugins" "Plugins=plugins" \
+      --replace-fail "Libraries=${prefix}/lib" "Libraries=lib" \
+      --replace-fail "Qml2Imports=${prefix}/qml" "Qml2Imports=qml"
+
     # OpenVPN runs this script with an empty environment, and the script uses
     # external commands before it sets PATH from its arguments. Elsewhere bash
     # falls back to a built-in PATH; bash from nixpkgs has none, so add the
@@ -218,7 +276,7 @@ stdenv.mkDerivation {
       --set NIX_REDIRECTS "${
         lib.concatStringsSep ":" (lib.mapAttrsToList (from: to: "${from}=${to}") redirects)
       }" \
-      --set-default XLOCALEDIR "${libx11}/share/X11/locale"
+      --set-default XLOCALEDIR "${libx11}/share/X11/locale" ${waylandArgs}
 
     runHook postInstall
   '';

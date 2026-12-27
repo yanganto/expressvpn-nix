@@ -26,6 +26,10 @@
     {
       packages = forAllSystems (pkgs: rec {
         expressvpn = pkgs.callPackage ./pkgs/expressvpn/package.nix { };
+        # The same app with the GUI's Wayland backend turned on.
+        expressvpn-wayland = pkgs.callPackage ./pkgs/expressvpn/package.nix {
+          waylandSupport = true;
+        };
         default = expressvpn;
       });
 
@@ -38,6 +42,7 @@
         pkgs:
         {
           package = self.packages.${pkgs.stdenv.hostPlatform.system}.expressvpn;
+          package-wayland = self.packages.${pkgs.stdenv.hostPlatform.system}.expressvpn-wayland;
 
           lint =
             pkgs.runCommand "expressvpn-nix-lint"

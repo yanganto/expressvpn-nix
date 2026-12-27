@@ -57,6 +57,8 @@ Vendor updates can move files, add tools the daemon shells out to, or change har
 
 6. **"Connected" but no traffic.** See [testing.md](testing.md#connected-but-no-traffic).
 
+7. **The build fails saying a release has no Wayland backend.** The payload stopped shipping one of the Qt Wayland plugins. `autoPatchelfIgnoreMissingDeps` would have hidden that, so the `waylandSupport` build checks the files are there. Find where the vendor moved them before changing the list.
+
 Record anything new in [architecture.md](architecture.md), with the symptom, so the next update is easier.
 
 ## Updating nixpkgs

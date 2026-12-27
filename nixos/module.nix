@@ -69,10 +69,33 @@ in
 
     package = lib.mkOption {
       type = lib.types.package;
-      default = pkgs.callPackage ../pkgs/expressvpn/package.nix { };
-      defaultText = lib.literalExpression "pkgs.callPackage ./pkgs/expressvpn/package.nix { }";
+      default = pkgs.callPackage ../pkgs/expressvpn/package.nix {
+        waylandSupport = cfg.wayland.enable;
+      };
+      defaultText = lib.literalExpression ''
+        pkgs.callPackage ./pkgs/expressvpn/package.nix {
+          waylandSupport = config.programs.expressvpn.wayland.enable;
+        }
+      '';
       description = "The ExpressVPN package to use.";
     };
+
+    wayland.enable = lib.mkEnableOption ''
+      the GUI's own Wayland backend instead of XWayland.
+
+      The app ships Qt's Wayland plugins but puts itself on QT_QPA_PLATFORM=xcb
+      whatever the session is. With this on, the wrapper passes Qt's -platform
+      option, which outranks that, so the GUI talks Wayland directly when a
+      compositor is there. An X11 session is left alone, and a compositor that
+      will not talk falls back to XWayland.
+
+      It ships no Qt window-decoration plugin, so the compositor has to draw the
+      frame (xdg-decoration). Hyprland, sway and KDE do; GNOME does not, and
+      there the window has no titlebar. Leave this off on GNOME.
+
+      This only changes the default `package`. If you set `package` yourself,
+      pass `waylandSupport = true` to it instead
+    '';
 
     checkForUpdates = lib.mkOption {
       type = lib.types.bool;

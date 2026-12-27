@@ -19,7 +19,8 @@ There are three levels of testing. The first two run anywhere, including CI. The
 - the daemon reports no VPN or split tunnel support errors;
 - the update settings were applied;
 - a changed setting lands in `/opt/expressvpn/etc/settings.json`;
-- the GUI starts, connects to the daemon and writes its autostart entry;
+- the GUI starts, connects to the daemon, stays on X11 by default and writes its autostart entry;
+- the bundled Qt Wayland plugins resolve their libraries;
 - the desktop entry and browser manifests are in place.
 
 A screenshot of the GUI is saved in the test's output (`result/gui.png`).

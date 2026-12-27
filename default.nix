@@ -25,6 +25,9 @@ in
   # The app, built against `pkgs`.
   package = pkgs.callPackage ./pkgs/expressvpn/package.nix { };
 
+  # The same app with the GUI's Wayland backend turned on.
+  package-wayland = pkgs.callPackage ./pkgs/expressvpn/package.nix { waylandSupport = true; };
+
   # The NixOS module, for `imports`.
   module = ./nixos/module.nix;
 

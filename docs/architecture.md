@@ -54,7 +54,41 @@ The app is built from the same code base as Private Internet Access (both belong
 - **Unpacking:** reads the payload offset from the Makeself header and extracts the tarball directly. The vendor's header script is never run.
 - **Libraries:** `autoPatchelfHook` points every binary at the bundled libraries and at nixpkgs for the rest (glibc, libstdc++, fontconfig, dbus, libglvnd, wayland, ...). `appendRunpaths` covers libraries opened by name at runtime: `libnl` by the daemon, the bundled OpenSSL by Qt's TLS plugin.
 - **Unused Qt plugins:** the vendor ships plugins for Qt modules it does not bundle (virtual keyboard, eglfs, test helpers). Their missing libraries are ignored, as they would be on any other distro.
+- **Qt's paths:** `bin/qt.conf` is rewritten to paths inside the package, so the GUI loads the plugins and QML modules of its own build instead of whatever `/opt/expressvpn` currently links to.
 - **Scripts:** `patchShebangs` rewrites `#!/bin/bash`. The updater and uninstaller scripts are left out.
+
+### Qt's plugin and QML paths
+
+The vendor's `bin/qt.conf` reads:
+
+```
+[Paths]
+Plugins=/opt/expressvpn/plugins
+Libraries=/opt/expressvpn/lib
+Qml2Imports=/opt/expressvpn/qml
+```
+
+Those are links the module makes, so Qt only found its plugins when `/opt/expressvpn` already pointed at the very build being started. Running `expressvpn-client` straight from the store, or running a fresh build while `/opt` still linked an older package whose store path had been collected, ended in:
+
+```
+Could not find the Qt platform plugin "wayland-egl" in ""
+Could not find the Qt platform plugin "xcb" in ""
+This application failed to start because no Qt platform plugin could be initialized.
+```
+
+On X11 as much as on Wayland: no backend was found, not just the Wayland one. The empty `""` is only `QT_QPA_PLATFORM_PLUGIN_PATH`, which nothing sets; it says nothing about where Qt looked. Pointing that variable at the package got the GUI past the platform plugin, and straight into the same problem one level up, from the dangling `qml` link: `module "QtQml.WorkerScript" is not installed`, then `Failed to load QML resource`.
+
+The package therefore rewrites the file to:
+
+```
+[Paths]
+Prefix=..
+Plugins=plugins
+Libraries=lib
+Qml2Imports=qml
+```
+
+Qt resolves a relative `Prefix` against the directory holding `qt.conf` (`$out/opt/expressvpn/bin`) and the other paths against `Prefix`, so each binary finds the plugins, libraries and QML modules shipped beside it, whatever `/opt/expressvpn` happens to be. The three `--replace-fail` calls break the build if a release changes the file, and `nixos/tests/basic.nix` starts the GUI with `/opt/expressvpn` hidden behind a tmpfs to check that nothing else goes through it.
 
 ### The up/down script's PATH
 
@@ -77,6 +111,25 @@ The GUI refers to a few absolute paths that do not exist on NixOS:
 The tools among them are small shim scripts rather than the real binaries. A shim removes `libredirect` from `LD_PRELOAD` and unsets `NIX_REDIRECTS` before running the real tool, so that a browser opened from the app does not inherit them. The same `xdg-open` shim is put first on the GUI's PATH, because the app normally finds `xdg-open` there.
 
 The desktop entry launches `expressvpn-client` by name instead of by store path. The app copies that file into `~/.config/autostart`, where a store path would go stale at the next update.
+
+### The GUI's window backend
+
+`main()` in `expressvpn-client` opens with two unconditional calls, before Qt is initialised:
+
+```c
+qputenv("XDG_SESSION_TYPE", "X11");
+qputenv("QT_QPA_PLATFORM", "xcb");
+```
+
+The app puts itself on X11 whatever the session is. The `env XDG_SESSION_TYPE=X11` in the vendor's desktop entry only repeats what the binary already does, and a `QT_QPA_PLATFORM` exported before starting the app is overwritten by the second call. Changing either is pointless.
+
+Qt's `-platform` argument outranks the variable, and the app parses its own options before it builds `QApplication`, logging the ones it does not know and carrying on. The argument list is therefore the one place a backend can be chosen. With `waylandSupport = true` the wrapper prepends `-platform "wayland-egl;xcb"` when `WAYLAND_DISPLAY` is set. Qt takes the list in order and uses the first plugin that starts, so a compositor that will not talk still ends up on XWayland, and an X11 session gets no extra argument at all. `EXPRESSVPN_QT_PLATFORM` picks the backend for one launch; set it empty to leave the app on its own `xcb`.
+
+The name is `wayland-egl`, not `wayland`. The vendor ships both platform plugins, but `libqwayland-generic.so` (the `wayland` key) takes its OpenGL from a client buffer integration in `plugins/wayland-graphics-integration-client/`, and that directory is not in the payload; it links neither `libEGL` nor `libwayland-egl`. `libqwayland-egl.so` links `libQt6WaylandEglClientHwIntegration.so.6`, `libEGL.so.1` and `libwayland-egl.so.1` directly. The UI is Qt Quick on OpenGL, so the generic plugin would give a window that never renders.
+
+What the vendor ships and what works: `libQt6WaylandClient.so.6`, the EGL hardware integration, and the `xdg-shell` integration, which carries `zxdg_decoration_manager_v1`. Fractional scaling works too (`wp_fractional_scale_v1` and `wp_viewporter`). `expressvpn-client` imports no X11 symbols of its own, so `libX11` is only an incidental `DT_NEEDED`, and the tray goes through `org.kde.StatusNotifierWatcher` on both backends.
+
+Two things the forced variables still cause, even on Wayland: the app reports `XDG_SESSION_TYPE=X11` in its own log, and it hands `QT_QPA_PLATFORM=xcb` to anything it starts, so a Qt browser opened from the app lands on XWayland. Launched without a URL, the app also logs `Unknown option: -platform` and takes the platform name as a URL resource; both are ignored and the UI loads normally.
 
 ## The module
 
@@ -141,5 +194,5 @@ The app's updater downloads the installer and runs it in a terminal, which canno
 
 - **`expressvpn-unbound` has no `cap_net_bind_service`.** Store paths cannot carry file capabilities. Nothing in the tested paths needed it.
 - **Routing table names.** The daemon appends its four table names to `/etc/iproute2/rt_tables` itself, creating the file if needed. The module leaves that to the daemon, as the vendor does.
-- **Native Wayland.** The app sets `XDG_SESSION_TYPE=X11` for itself and uses XWayland.
+- **Window decorations on Wayland under GNOME.** The payload has no `plugins/wayland-decoration-client/`, so Qt logs "No decoration plugins available. Running with no decorations." Compositors that decorate windows themselves (Hyprland, sway, KDE) draw a frame; GNOME refuses `xdg-decoration` and expects the client to draw its own, so there the window has no titlebar. nixpkgs' `libbradient.so` cannot stand in, as it is built against a much newer Qt than the bundled 6.5.9. This is why `programs.expressvpn.wayland.enable` is off by default.
 - **Start order at login.** The app looks for a system tray (`org.kde.StatusNotifierWatcher` on the session bus) once, at startup. Started before the tray exists, it has no tray icon until restarted. Desktop environments run autostart entries after their shell is up, so it does not happen there. On a bare compositor the user's own startup command has to wait for the tray; see [installation.md](installation.md#hyprland). The package does not try to solve this, because the wrapper cannot know whether a tray is coming at all.

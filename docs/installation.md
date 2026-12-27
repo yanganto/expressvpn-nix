@@ -4,7 +4,7 @@
 
 - NixOS on `x86_64-linux`. (`aarch64-linux` is packaged but untested.)
 - An ExpressVPN subscription.
-- A desktop session with X11 or XWayland for the GUI. The command-line tool works without one.
+- A desktop session for the GUI: X11, or Wayland through XWayland, or Wayland natively (see [Wayland](#wayland)). The command-line tool works without one.
 
 ## Allowing the unfree package
 
@@ -103,6 +103,26 @@ expressvpnctl disconnect
 
 `expressvpnctl --help` lists everything else, including protocol selection, Network Lock and split tunneling.
 
+## Wayland
+
+The app puts itself on Qt's X11 backend whatever the session is, so by default a Wayland session runs it through XWayland. To use Wayland directly:
+
+```nix
+programs.expressvpn.wayland.enable = true;
+```
+
+The same build still uses X11 in an X11 session, and falls back to XWayland if the compositor will not talk, so the option is safe to leave on.
+
+What you get: a native Wayland client, with fractional scaling handled by Qt (`wp_fractional_scale_v1`).
+
+**The catch is window decorations.** The app ships no Qt decoration plugin, so the compositor has to draw the frame through `xdg-decoration`. Hyprland, sway and KDE do. GNOME does not, and there the window has no titlebar and no close button. Leave the option off on GNOME.
+
+To go back to XWayland for a single launch, without rebuilding:
+
+```bash
+EXPRESSVPN_QT_PLATFORM=xcb expressvpn-client
+```
+
 ## Starting the GUI at login
 
 The app turns on **Profile > Launch ExpressVPN on Startup** by default. It writes `~/.config/autostart/expressvpn-client.desktop`, a standard XDG autostart entry.
@@ -112,6 +132,8 @@ Desktop environments such as GNOME and KDE run those entries, so there the app s
 Bare compositors such as Hyprland and Sway do not run them, unless you use an autostart tool (`dex -a`, or systemd's XDG autostart generator). There, start the app from the compositor's own configuration.
 
 ### Hyprland
+
+With `programs.expressvpn.wayland.enable` the app is a native Wayland client and no longer needs `programs.hyprland.xwayland.enable`. The wait for the tray below is still needed either way.
 
 With a Lua configuration:
 

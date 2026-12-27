@@ -70,11 +70,12 @@ expressvpnctl status
 
 ## Options
 
-| Option | Default | Meaning |
-|---|---|---|
-| `programs.expressvpn.enable` | `false` | Install the app and run its daemon |
-| `programs.expressvpn.package` | this repository's package | The ExpressVPN package to use |
-| `programs.expressvpn.checkForUpdates` | `false` | Let the app tell you about new versions. In-app installation is always off, because it cannot work on NixOS |
+| Option                                | Default                   | Meaning                                                                                                     |
+|---------------------------------------|---------------------------|-------------------------------------------------------------------------------------------------------------|
+| `programs.expressvpn.enable`          | `false`                   | Install the app and run its daemon                                                                          |
+| `programs.expressvpn.package`         | this repository's package | The ExpressVPN package to use                                                                               |
+| `programs.expressvpn.checkForUpdates` | `false`                   | Let the app tell you about new versions. In-app installation is always off, because it cannot work on NixOS |
+| `programs.expressvpn.wayland.enable`  | `false`                   | Run the GUI on Wayland instead of XWayland. The window has no titlebar under GNOME                          |
 
 ## What the module changes on your system
 
@@ -89,7 +90,7 @@ The daemon itself also writes its routing table names to `/etc/iproute2/rt_table
 
 ## Known limitations
 
-- **X11 only.** The app forces the X11 backend, so a Wayland session needs XWayland.
+- **X11 by default, Wayland supported.** The app puts itself on the X11 backend whatever the session is, so a Wayland session uses XWayland unless you set `programs.expressvpn.wayland.enable`. The app ships no window decorations of its own: Hyprland, sway and KDE draw the frame, GNOME does not.
 - **In-app update and uninstall do nothing.** Update through this repository and uninstall by removing the module.
 - **Stopping the daemon while offline can take 90 seconds.** It waits on a network request during shutdown until systemd kills it. Online, it stops in a few seconds.
 - **The browser extension helper is installed but untested.**
